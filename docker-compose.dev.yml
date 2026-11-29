@@ -1,0 +1,58 @@
+# Arquivo independente: não combinar com docker-compose.yml.
+name: myprod-dev
+
+services:
+  app-myprod:
+    build:
+      context: ${MYPROD_PATH:-../produtividade}
+      dockerfile: ${DEV_DOCKERFILE:-../docker_myprod/Dockerfile.dev}
+      network: ${DEV_BUILD_NETWORK:-default}
+    init: true
+    user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+    working_dir: /myprod
+    command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+    ports:
+      - "127.0.0.1:${MYPROD_DEV_PORT:-8001}:8000"
+    environment:
+      DJANGO_SETTINGS_MODULE: dev_settings
+      PYTHONPATH: /opt/myprod-dev:/myprod
+      SECRET_KEY: ${DEV_SECRET_KEY:-myprod-development-only-secret-key}
+      MYSQL_HOST: mysql-myprod
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: myprod_dev
+      MYSQL_USER: myprod_dev
+      MYSQL_PASSWORD: ${DEV_MYSQL_PASSWORD:-myprod-dev}
+    volumes:
+      - type: bind
+        source: ${MYPROD_PATH:-../produtividade}
+        target: /myprod
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./dev
+        target: /opt/myprod-dev
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      mysql-myprod:
+        condition: service_healthy
+
+  mysql-myprod:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: myprod_dev
+      MYSQL_USER: myprod_dev
+      MYSQL_PASSWORD: ${DEV_MYSQL_PASSWORD:-myprod-dev}
+      MYSQL_ROOT_PASSWORD: ${DEV_MYSQL_ROOT_PASSWORD:-myprod-dev-root}
+    volumes:
+      - mysql-dev-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  mysql-dev-data:

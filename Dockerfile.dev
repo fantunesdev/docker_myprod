@@ -1,0 +1,17 @@
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential pkg-config default-libmysqlclient-dev libmagic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /myprod
+COPY requirements.txt ./
+# Mesma série do Django em produção. A main importa SimpleJWT, mas ainda não o lista.
+RUN pip install --no-cache-dir -r requirements.txt 'Django==5.2.19' djangorestframework-simplejwt
+
+# O código e as configurações locais são montados pelo Compose.
+CMD ["sh"]
