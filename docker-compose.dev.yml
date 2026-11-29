@@ -17,6 +17,10 @@ services:
       DJANGO_SETTINGS_MODULE: dev_settings
       PYTHONPATH: /opt/myprod-dev:/myprod
       SECRET_KEY: ${DEV_SECRET_KEY:-myprod-development-only-secret-key}
+      DEBUG: "1"
+      ALLOWED_HOSTS: localhost,127.0.0.1,app-myprod
+      CORS_ALLOWED_ORIGINS: http://localhost:${MYPROD_DEV_PORT:-8001},http://127.0.0.1:${MYPROD_DEV_PORT:-8001}
+      CSRF_TRUSTED_ORIGINS: http://localhost:${MYPROD_DEV_PORT:-8001},http://127.0.0.1:${MYPROD_DEV_PORT:-8001}
       MYSQL_HOST: mysql-myprod
       MYSQL_PORT: "3306"
       MYSQL_DATABASE: myprod_dev

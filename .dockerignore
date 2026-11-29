@@ -1,0 +1,6 @@
+# Personal environment files are runtime configuration, never image contents.
+.env
+.env.*
+**/.env
+**/.env.*
+**/my_conf.py

@@ -44,11 +44,32 @@ precisam ser geradas antes do primeiro `migrate`. Os arquivos são criados no
 checkout `produtividade` com o UID/GID configurado. Novas alterações dos models
 exigem repetir `makemigrations` e `migrate`.
 
-O `dev/dev_settings.py` fornece a configuração local para a `main`, que importa
-`my_conf.py`, usando exclusivamente o ambiente do Compose. Ele não carrega o
-arquivo pessoal `my_conf.py`. O Dockerfile instala também SimpleJWT, importado
-pelo código mas ausente no `requirements.txt` dessa branch, e usa a mesma versão
-do Django encontrada em produção: 5.2.19.
+O `dev/dev_settings.py` utiliza as variáveis do ambiente fornecidas pelo Compose,
+sem adaptador ou importação de configuração Python pessoal. O Compose fornece
+`ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` e `CSRF_TRUSTED_ORIGINS`; as origens
+acompanham `MYPROD_DEV_PORT`. O Dockerfile usa Django 5.2.19.
+
+### Arquivos de ambiente
+
+- Desenvolvimento Docker: `docker_myprod/.env.dev`, usado explicitamente por
+  `docker compose --env-file .env.dev -f docker-compose.dev.yml ...`.
+- Produção Docker: `docker_myprod/.env`, usado pelo Compose de produção e seus
+  mapeamentos `MYPROD_*`. As variáveis de CORS e CSRF têm mapeamentos separados.
+- Execução direta do Django: copie `produtividade/.env.example` para
+  `produtividade/.env` e preencha a chave e as credenciais do seu ambiente.
+  O Django lê esse arquivo com `python-dotenv`; variáveis já exportadas têm
+  prioridade. O arquivo não é obrigatório quando o ambiente já está completo.
+
+Os arquivos pessoais `.env`/`.env.dev` são ignorados pelo Git. O exemplo não
+contém credenciais. Os arquivos pessoais também ficam fora do contexto do
+build de produção; o desenvolvimento monta o código e recebe as variáveis do
+Compose. Depois de alterar `requirements.txt`, reconstrua a imagem de
+`app-myprod` para instalar `python-dotenv`.
+
+```sh
+docker compose --env-file .env.dev -f docker-compose.dev.yml build app-myprod
+docker compose --env-file .env.dev -f docker-compose.dev.yml up -d --no-deps app-myprod
+```
 
 Python recarrega automaticamente; para mudanças de HTML, CSS e JavaScript,
 atualize a página no navegador. Os estáticos são servidos diretamente pelo
@@ -81,6 +102,6 @@ ssh producao 'git -C /docker/prod/myprod status --short; git -C /docker/prod/myp
 Reconstruir o container não muda de branch. A funcionalidade de cadastrar uma
 atividade semelhante em modal está na `main`, a partir do commit `bdef0e0`.
 O checkout de produção foi encontrado na `develop`, commit `a9cb31b`, sem essa
-alteração. A `main` também difere na configuração (`my_conf.py`) e nas
-dependências (SimpleJWT), portanto precisa dessas adaptações antes de ser
-implantada. O ambiente de desenvolvimento acima permite validar essa versão.
+alteração. A configuração atual usa variáveis de ambiente e carrega `.env`
+na execução direta. O ambiente de desenvolvimento acima permite validar essa
+versão antes de atualizar o checkout de produção.
