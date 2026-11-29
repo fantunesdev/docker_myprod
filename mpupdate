@@ -1,21 +1,19 @@
-#!/usr/bin/env bash
+#!/bin/sh
 
-set -Eeuo pipefail
+set -eu
 
-BASEDIR='/home/fernando/git/prod/docker_myprod'
+BASEDIR="${BASEDIR:-/docker/prod}"
 APP_DIR="$BASEDIR/myprod"
 COMPOSE_FILE="$BASEDIR/docker-compose.yml"
-SERVICE='myprod.service'
-SERVICE_STOPPED=0
 
-for command in git docker-compose sudo; do
+for command in git docker-compose; do
     if ! command -v "$command" >/dev/null 2>&1; then
         printf 'Comando necessário não encontrado: %s\n' "$command" >&2
         exit 1
     fi
 done
 
-if [[ ! -d "$APP_DIR" || ! -f "$COMPOSE_FILE" ]]; then
+if [ ! -d "$APP_DIR" ] || [ ! -f "$COMPOSE_FILE" ]; then
     printf 'Diretório de produção inválido: %s\n' "$BASEDIR" >&2
     exit 1
 fi
@@ -25,26 +23,9 @@ if ! git -C "$APP_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     exit 1
 fi
 
-restore_service_on_error() {
-    local status=$?
-
-    if (( status != 0 && SERVICE_STOPPED )); then
-        printf 'A atualização falhou; tentando iniciar novamente %s.\n' "$SERVICE" >&2
-        sudo systemctl start "$SERVICE" || printf 'Falha ao iniciar %s.\n' "$SERVICE" >&2
-    fi
-
-    trap - EXIT
-    exit "$status"
-}
-trap restore_service_on_error EXIT
-
-sudo systemctl stop "$SERVICE"
-SERVICE_STOPPED=1
-
+cd "$BASEDIR"
 git -C "$APP_DIR" pull --ff-only
 docker-compose -f "$COMPOSE_FILE" build app-myprod
+docker-compose -f "$COMPOSE_FILE" up -d --no-deps app-myprod
 
-sudo systemctl start "$SERVICE"
-SERVICE_STOPPED=0
-
-printf 'MyProd atualizado e serviço iniciado.\n'
+printf 'MyProd atualizado e container iniciado.\n'
