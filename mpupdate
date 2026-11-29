@@ -2,9 +2,28 @@
 
 set -eu
 
+UPDATE_DOCKER=false
+for ARG in "$@"; do
+    case "$ARG" in
+        -d) UPDATE_DOCKER=true ;;
+        -h|--help)
+            printf '%s\n' 'Uso: mpupdate [-d]' \
+                'Sem argumentos: atualiza o MyProd, reconstrói e recria o container.' \
+                '-d: atualiza somente a branch atual do repositório Docker, sem build ou reinício.'
+            exit 0 ;;
+        *) printf 'Argumento desconhecido: %s. Use mpupdate --help.\n' "$ARG" >&2; exit 1 ;;
+    esac
+done
+
 BASEDIR="${BASEDIR:-/docker/prod}"
 APP_DIR="$BASEDIR/myprod"
 COMPOSE_FILE="$BASEDIR/docker-compose.yml"
+
+if [ "$UPDATE_DOCKER" = true ]; then
+    printf 'Atualizando a branch atual do repositório Docker...\n'
+    git -C "$BASEDIR" pull --ff-only
+    exit 0
+fi
 
 for command in git docker-compose; do
     if ! command -v "$command" >/dev/null 2>&1; then
