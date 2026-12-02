@@ -1,50 +1,173 @@
 #!/bin/sh
-
+# Blue/green update for the MyProd Compose stack. Can also deploy an immutable CI image.
 set -eu
 
-UPDATE_DOCKER=false
-for ARG in "$@"; do
-    case "$ARG" in
-        -d) UPDATE_DOCKER=true ;;
-        -h|--help)
-            printf '%s\n' 'Uso: mpupdate [-d]' \
-                'Sem argumentos: atualiza o MyProd, reconstrói e recria o container.' \
-                '-d: atualiza somente a branch atual do repositório Docker, sem build ou reinício.'
-            exit 0 ;;
-        *) printf 'Argumento desconhecido: %s. Use mpupdate --help.\n' "$ARG" >&2; exit 1 ;;
-    esac
-done
-
-BASEDIR="${BASEDIR:-/docker/prod}"
-APP_DIR="$BASEDIR/myprod"
+BASEDIR=${BASEDIR:-/docker/prod}
+STATE="$BASEDIR/.myprod-deploy"
 COMPOSE_FILE="$BASEDIR/docker-compose.yml"
+TEMPLATE="$BASEDIR/nginx/bluegreen.conf.template"
+TEST_TIMEOUT=${TEST_TIMEOUT:-90}
+APP_DIR="$BASEDIR/myprod"
+LOCK="$STATE/lock"
 
-if [ "$UPDATE_DOCKER" = true ]; then
-    printf 'Atualizando a branch atual do repositório Docker...\n'
-    git -C "$BASEDIR" pull --ff-only
+case "${1:-}" in
+    -h|--help)
+        printf '%s\n' 'Uso: mpupdate [--boot] [--rollback]' \
+            'Sem argumentos: atualiza o checkout local ou implanta DEPLOY_IMAGE do CI.' \
+            '--boot: inicia o slot registrado após reinicialização do servidor.' \
+            '--rollback: alterna para o slot anterior, se ainda estiver disponível.'
+        exit 0 ;;
+    --boot) MODE=boot ;;
+    --rollback) MODE=rollback ;;
+    '') MODE=deploy ;;
+    *) echo "Argumento desconhecido: $1" >&2; exit 1 ;;
+esac
+
+mkdir -p "$STATE/nginx" "$STATE/backups"
+if ! mkdir "$LOCK" 2>/dev/null; then
+    echo "Outro mpupdate está em execução (ou deixou $LOCK após interrupção)." >&2
+    exit 1
+fi
+trap 'rmdir "$LOCK"' 0
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if docker compose version >/dev/null 2>&1; then
+    compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
+else
+    compose() { docker-compose -f "$COMPOSE_FILE" "$@"; }
+fi
+active=legacy
+[ ! -f "$STATE/active" ] || active=$(cat "$STATE/active")
+case "$active" in legacy|blue|green) ;; *) echo "Slot ativo inválido: $active" >&2; exit 1 ;; esac
+
+write_proxy() {
+    target=$1
+    slot=$2
+    case "$slot" in
+        legacy) static_path=/legacy-static/ ;;
+        blue|green) static_path="/deploy-assets/$slot/static/" ;;
+        *) echo "Slot inválido para o Nginx: $slot" >&2; return 1 ;;
+    esac
+    tmp="$STATE/nginx/default.conf.tmp"
+    sed -e "s/@UPSTREAM@/$target/g" -e "s|@STATIC_PATH@|$static_path|g" "$TEMPLATE" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$STATE/nginx/default.conf"
+    compose up -d nginx-myprod mysql-myprod
+    docker exec nginx-myprod nginx -t
+    docker exec nginx-myprod nginx -s reload
+}
+
+if [ "$MODE" = boot ]; then
+    case "$active" in
+        legacy) profile=legacy; service=app-myprod ;;
+        blue|green)
+            profile=$active; service="app-myprod-$active"
+            [ ! -f "$STATE/$active.image" ] || MYPROD_IMAGE=$(cat "$STATE/$active.image")
+            export MYPROD_IMAGE
+            ;;
+    esac
+    if [ "$active" = legacy ]; then target=app-myprod; else target="app-myprod-$active"; fi
+    if [ ! -f "$STATE/nginx/default.conf" ]; then
+        if [ "$active" = legacy ]; then static_path=/legacy-static/; else static_path="/deploy-assets/$active/static/"; fi
+        sed -e "s/@UPSTREAM@/$target/g" -e "s|@STATIC_PATH@|$static_path|g" "$TEMPLATE" > "$STATE/nginx/default.conf"
+        chmod 0644 "$STATE/nginx/default.conf"
+    fi
+    if [ "$active" = legacy ] && docker container inspect app-myprod >/dev/null 2>&1; then
+        docker start app-myprod >/dev/null
+        compose up -d mysql-myprod nginx-myprod
+    else
+        compose --profile "$profile" up -d mysql-myprod "$service" nginx-myprod
+    fi
+    write_proxy "$target" "$active"
     exit 0
 fi
 
-for command in git docker-compose; do
-    if ! command -v "$command" >/dev/null 2>&1; then
-        printf 'Comando necessário não encontrado: %s\n' "$command" >&2
-        exit 1
+if [ "$MODE" = rollback ]; then
+    [ -f "$STATE/previous" ] || { echo 'Ainda não há slot anterior para rollback.' >&2; exit 1; }
+    previous=$(cat "$STATE/previous")
+    case "$previous" in
+        legacy) service=app-myprod; profile=legacy ;;
+        blue|green)
+            service="app-myprod-$previous"; profile=$previous
+            [ ! -f "$STATE/$previous.image" ] || MYPROD_IMAGE=$(cat "$STATE/$previous.image")
+            export MYPROD_IMAGE
+            ;;
+        *) echo "Slot anterior inválido: $previous" >&2; exit 1 ;;
+    esac
+    if [ "$previous" = legacy ]; then target=app-myprod; else target="app-myprod-$previous"; fi
+    if [ "$previous" = legacy ] && docker container inspect app-myprod >/dev/null 2>&1; then
+        docker start app-myprod >/dev/null
+        compose up -d mysql-myprod nginx-myprod
+    else
+        compose --profile "$profile" up -d mysql-myprod "$service" nginx-myprod
     fi
+    write_proxy "$target" "$previous"
+    printf '%s\n' "$active" > "$STATE/previous"
+    printf '%s\n' "$previous" > "$STATE/active"
+    exit 0
+fi
+
+if [ -z "${DEPLOY_IMAGE:-}" ]; then
+    if [ ! -d "$APP_DIR/.git" ]; then
+        echo "Checkout da aplicação não encontrado: $APP_DIR" >&2; exit 1
+    fi
+    git -C "$APP_DIR" pull --ff-only
+    export MYPROD_IMAGE=myprod-app:local
+    compose --profile legacy build app-myprod
+else
+    printf '%s\n' "$DEPLOY_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$' || {
+        echo 'DEPLOY_IMAGE deve ser uma imagem GHCR fixada por digest.' >&2; exit 1;
+    }
+    printf '%s\n' "${DEPLOY_COMMIT:-}" | grep -Eq '^[0-9a-f]{40}$' || {
+        echo 'DEPLOY_COMMIT deve conter um SHA Git completo.' >&2; exit 1;
+    }
+    export MYPROD_IMAGE=$DEPLOY_IMAGE
+fi
+
+case "$active" in
+    blue) next=green; profile=green ;;
+    *) next=blue; profile=blue ;;
+esac
+service="app-myprod-$next"
+mkdir -p "$STATE/assets/$next/static"
+compose --profile "$profile" up -d --no-deps "$service"
+
+# Preserve the live database before schema changes; backups live outside Docker volumes.
+backup="$STATE/backups/mysql-$(date +%Y%m%d-%H%M%S).sql"
+mysql_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' mysql-myprod)
+db=$(printf '%s\n' "$mysql_env" | sed -n 's/^MYSQL_DATABASE=//p')
+[ -n "$db" ] || { echo 'Não foi possível ler o banco ativo do MySQL.' >&2; exit 1; }
+docker exec mysql-myprod sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --routines --triggers "$MYSQL_DATABASE"' > "$backup"
+[ -s "$backup" ] || { rm -f "$backup"; echo 'O dump do MySQL ficou vazio; deploy interrompido.' >&2; exit 1; }
+gzip "$backup"
+
+compose --profile "$profile" exec -T "$service" python manage.py migrate --noinput
+compose --profile "$profile" exec -T "$service" python manage.py collectstatic --noinput --verbosity 0
+
+deadline=$(($(date +%s) + TEST_TIMEOUT))
+ready=false
+while [ "$(date +%s)" -lt "$deadline" ]; do
+    if docker exec "$service" python -c 'from django.db import connection; connection.ensure_connection()' >/dev/null 2>&1 \
+        && docker exec "$service" python -c 'import http.client, os; h=os.getenv("ALLOWED_HOSTS", "localhost").split(",")[0].strip(); c=http.client.HTTPConnection("127.0.0.1", 8000, timeout=3); c.request("GET", "/", headers={"Host": h}); r=c.getresponse(); raise SystemExit(0 if r.status < 500 else 1)' >/dev/null 2>&1 \
+        && docker exec nginx-myprod nginx -t >/dev/null 2>&1; then
+        ready=true
+        break
+    fi
+    sleep 2
 done
+[ "$ready" = true ] || { echo "O slot $next não ficou pronto; o slot $active continua atendendo." >&2; exit 1; }
 
-if [ ! -d "$APP_DIR" ] || [ ! -f "$COMPOSE_FILE" ]; then
-    printf 'Diretório de produção inválido: %s\n' "$BASEDIR" >&2
-    exit 1
-fi
+if [ "$active" = legacy ]; then target=app-myprod; else target="app-myprod-$active"; fi
+write_proxy "$service" "$next"
+printf '%s\n' "$active" > "$STATE/previous"
+printf '%s\n' "$next" > "$STATE/active"
+printf '%s\n' "${DEPLOY_COMMIT:-local}" > "$STATE/$next.commit"
+printf '%s\n' "${MYPROD_IMAGE:-myprod-app:local}" > "$STATE/$next.image"
 
-if ! git -C "$APP_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    printf 'O diretório da aplicação não é um repositório Git: %s\n' "$APP_DIR" >&2
-    exit 1
-fi
-
-cd "$BASEDIR"
-git -C "$APP_DIR" pull --ff-only
-docker-compose -f "$COMPOSE_FILE" build app-myprod
-docker-compose -f "$COMPOSE_FILE" up -d --no-deps app-myprod
-
-printf 'MyProd atualizado e container iniciado.\n'
+# Stop only the stale application slot; database, uploads, static assets and named volume remain.
+case "$active" in
+    legacy) compose --profile legacy stop app-myprod || true ;;
+    blue|green) compose --profile "$active" stop "app-myprod-$active" || true ;;
+esac
+echo "MyProd atualizado: slot $next ativo. Backup: $backup.gz"

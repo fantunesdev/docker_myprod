@@ -1,0 +1,146 @@
+name: MyProd CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: Branch, tag, or commit in fantunesdev/produtividade
+        required: false
+        default: main
+        type: string
+  repository_dispatch:
+    types: [produtividade-release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: myprod-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-tests-only
+          MYSQL_DATABASE: myprod_tests
+          MYSQL_USER: myprod
+          MYSQL_PASSWORD: ci-tests-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --password=ci-tests-only --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
+      app_sha: ${{ steps.app.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: infra
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: fantunesdev/produtividade
+          ref: ${{ github.event.client_payload.ref || inputs.app_ref || 'main' }}
+          token: ${{ secrets.MYPROD_APP_TOKEN || github.token }}
+          path: infra/myprod
+          persist-credentials: false
+      - name: Capturar commit da aplicação
+        id: app
+        working-directory: infra/myprod
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Instalar dependências da aplicação
+        working-directory: infra/myprod
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config default-libmysqlclient-dev default-mysql-client libmagic1
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt daphne
+      - name: Verificações Django e testes
+        working-directory: infra/myprod
+        env:
+          SECRET_KEY: ci-only-not-a-secret
+          DEBUG: "false"
+          ALLOWED_HOSTS: localhost,127.0.0.1
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: "3306"
+          MYSQL_DATABASE: myprod_tests
+          MYSQL_USER: myprod
+          MYSQL_PASSWORD: ci-tests-only
+        run: |
+          mysql --host=127.0.0.1 --user=root --password=ci-tests-only \
+            -e "GRANT ALL PRIVILEGES ON *.* TO 'myprod'@'%' WITH GRANT OPTION"
+          python manage.py check
+          python manage.py test --noinput
+      - name: Validar scripts de deploy
+        working-directory: infra
+        run: |
+          sh -n mpupdate
+          sh -n deploy/ci-deploy.sh
+      - name: Nome da imagem
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Construir e publicar imagem após CI
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: infra
+          file: infra/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.image.outputs.name }}:${{ steps.app.outputs.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.app.outputs.sha }}
+            org.opencontainers.image.source=https://github.com/fantunesdev/produtividade
+
+  deploy:
+    needs: ci
+    if: github.event_name != 'pull_request' && vars.MYPROD_DEPLOY_ENABLED == 'true'
+    runs-on: [self-hosted, linux, myprod-deploy]
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Publicar imagem aprovada na VM
+        env:
+          IMAGE: ${{ needs.ci.outputs.image }}@${{ needs.ci.outputs.digest }}
+          COMMIT: ${{ needs.ci.outputs.app_sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+          SSH_HOST: ${{ vars.MYPROD_SSH_HOST || 'producao' }}
+          DEPLOY_BASEDIR: ${{ vars.MYPROD_BASEDIR || '/docker/prod' }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ ]]
+          [[ "$DEPLOY_BASEDIR" =~ ^/[a-zA-Z0-9_/-]+$ ]]
+          printf '%s' "$GHCR_TOKEN" | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes "$SSH_HOST" \
+            "BASEDIR='$DEPLOY_BASEDIR' DEPLOY_IMAGE='$IMAGE' DEPLOY_COMMIT='$COMMIT' REGISTRY_USER='${{ github.actor }}' sh '$DEPLOY_BASEDIR/deploy/ci-deploy.sh'"

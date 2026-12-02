@@ -6,8 +6,8 @@ After=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/docker-compose -f /home/fernando/git/prod/docker_myprod/docker-compose.yml up -d
-ExecStop=/usr/bin/docker-compose -f /home/fernando/git/prod/docker_myprod/docker-compose.yml down
+ExecStart=/docker/prod/mpupdate --boot
+ExecStop=/usr/bin/docker compose -f /docker/prod/docker-compose.yml stop
 
 [Install]
 WantedBy=multi-user.target

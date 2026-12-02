@@ -14,10 +14,6 @@ WORKDIR /myprod
 
 COPY myprod /myprod
 
-RUN pip install -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt daphne
 
-RUN pip install gunicorn
-
-COPY ./entrypoint.sh /
-
-ENTRYPOINT [ "sh", "/entrypoint.sh" ]
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "produtividade.asgi:application"]

@@ -85,23 +85,58 @@ docker compose --env-file .env.dev -f docker-compose.dev.yml logs -f app-myprod
 docker compose --env-file .env.dev -f docker-compose.dev.yml down
 ```
 
-## Atualização de produção
+## Produção blue/green e CI/CD
 
-O Compose de produção continua em `docker-compose.yml`, separado do ambiente
-local. Na VM, o projeto está em `/docker/prod` e o código em `/docker/prod/myprod`.
-O `mpupdate` atualiza **a branch já selecionada nesse checkout** com
-`git pull --ff-only`, reconstrói `app-myprod` e recria somente esse serviço.
-O comando local `~/git/bin/mpupdate` executa a rotina pela conexão SSH `producao`.
+O Compose de produção preserva os recursos já existentes: o volume nomeado
+`mysql-myprod-vol`, os diretórios `./myprod/media` e
+`./myprod/atividades/static`, as portas da aplicação e o caminho
+`/docker/prod/myprod`. O banco mantém a referência `mysql:latest` que a stack
+anterior usava; não troque a versão principal enquanto não confirmar a versão
+que criou o volume atual. Nenhum comando de deploy executa `down -v`.
 
-Para conferir o código implantado:
+Os slots `app-myprod-blue` e `app-myprod-green` compartilham banco e mídia,
+enquanto cada slot mantém seus próprios estáticos coletados. O caminho interno
+`app-myprod:8000` continua apontando para o Nginx e segue disponível durante a
+troca. O Nginx mantém a porta 82 e troca o upstream via arquivo em
+`.myprod-deploy/nginx/default.conf`. O comando `mpupdate --rollback` aponta o
+Nginx ao slot anterior. A rotina salva um dump consistente do banco em
+`.myprod-deploy/backups/` antes de migrations. Migrations não são revertidas
+automaticamente; precisam ser compatíveis com o slot que continua atendendo.
 
-```bash
-ssh producao 'git -C /docker/prod/myprod status --short; git -C /docker/prod/myprod log -1 --oneline; git -C /docker/prod/myprod branch --show-current'
-```
+Na VM, o caminho permanece `/docker/prod`; a aplicação fica em
+`/docker/prod/myprod`. Para uma atualização manual, `mpupdate` faz
+`git pull --ff-only`, constrói a imagem e publica o próximo slot. Para o boot,
+o serviço systemd usa `mpupdate --boot`, que recupera o slot e a imagem
+registrados. Instale/atualize `myprod.service` uma vez como administrador.
 
-Reconstruir o container não muda de branch. A funcionalidade de cadastrar uma
-atividade semelhante em modal está na `main`, a partir do commit `bdef0e0`.
-O checkout de produção foi encontrado na `develop`, commit `a9cb31b`, sem essa
-alteração. A configuração atual usa variáveis de ambiente e carrega `.env`
-na execução direta. O ambiente de desenvolvimento acima permite validar essa
-versão antes de atualizar o checkout de produção.
+O workflow `.github/workflows/myprod.yml` executa verificações Django, testes,
+constrói a imagem e publica no GHCR; o job de deploy opcional usa imagem fixada
+por digest e SSH com host key já confiável. Configure no repositório
+`docker_myprod` as variáveis `MYPROD_DEPLOY_ENABLED=true`,
+`MYPROD_SSH_HOST` (padrão `producao`) e `MYPROD_BASEDIR` (padrão
+`/docker/prod`). Crie o environment `production`, habilite o package GHCR e
+registre um runner Linux com os labels `self-hosted`, `linux` e
+`myprod-deploy`. O usuário remoto precisa acessar Docker, o checkout e o estado
+`.myprod-deploy`; o token temporário do GHCR é enviado pelo stdin e removido ao
+fim. Se `fantunesdev/produtividade` for privado, crie `MYPROD_APP_TOKEN` com
+acesso somente de leitura a esse repositório.
+
+O workflow está neste repositório de infraestrutura. Para acionar o pipeline a
+cada push em `main` de `fantunesdev/produtividade`, copie
+`deploy/productividade-dispatch.yml` para
+`produtividade/.github/workflows/myprod-dispatch.yml`. No repositório
+`docker_myprod`, crie um fine-grained personal access token limitado a esse
+repositório, com permissão **Contents: read and write**, e salve-o como secret
+`MYPROD_DISPATCH_TOKEN` em `produtividade`. O workflow envia apenas o SHA do
+commit para o evento `repository_dispatch` `produtividade-release`, que o
+workflow de infraestrutura já recebe. Para um acionamento pontual, use
+`workflow_dispatch` em `docker_myprod` e preencha `app_ref`.
+
+### Websocket
+
+O Nginx encaminha `/ws/` com HTTP/1.1 Upgrade e a imagem roda Daphne no ASGI.
+O código atual de `produtividade/asgi.py` ainda expõe somente o handler HTTP
+do Django, e o checkout não contém Channels, consumers ou rotas websocket. Por
+isso o proxy já está pronto, mas endpoints websocket só funcionarão depois que
+a aplicação adicionar esses componentes e publicar `websocket_urlpatterns` no
+ASGI. O CI ainda não pode validar uma conexão websocket inexistente.
