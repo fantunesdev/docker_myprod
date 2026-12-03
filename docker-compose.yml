@@ -23,7 +23,7 @@ x-app-runtime: &app-runtime
     URL: "VAULT_URL"
   depends_on:
     - mysql-myprod
-  command: ["daphne", "-b", "0.0.0.0", "-p", "8000", "produtividade.asgi:application"]
+  command: ["daphne", "-b", "0.0.0.0", "-p", "8000", "myprod.asgi:application"]
   networks:
     myprod-net: {}
 

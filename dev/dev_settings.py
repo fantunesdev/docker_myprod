@@ -2,7 +2,7 @@
 
 import os
 
-from produtividade.settings import *  # noqa: E402,F403
+from myprod.settings import *  # noqa: E402,F403
 
 DEBUG = True
 STATICFILES_DIRS = [os.path.join(BASE_DIR, "atividades", "static")]  # noqa: F405
