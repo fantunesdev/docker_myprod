@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       app_ref:
-        description: Branch, tag, or commit in fantunesdev/produtividade
+        description: Branch, tag, or commit in fantunesdev/myprod
         required: false
         default: main
         type: string
@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: fantunesdev/produtividade
+          repository: fantunesdev/myprod
           ref: ${{ github.event.client_payload.ref || inputs.app_ref || 'main' }}
           token: ${{ secrets.MYPROD_APP_TOKEN || github.token }}
           path: infra/myprod
@@ -116,7 +116,7 @@ jobs:
           tags: ${{ steps.image.outputs.name }}:${{ steps.app.outputs.sha }}
           labels: |
             org.opencontainers.image.revision=${{ steps.app.outputs.sha }}
-            org.opencontainers.image.source=https://github.com/fantunesdev/produtividade
+            org.opencontainers.image.source=https://github.com/fantunesdev/myprod
 
   deploy:
     needs: ci

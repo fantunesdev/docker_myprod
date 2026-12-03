@@ -118,11 +118,11 @@ por digest e SSH com host key já confiável. Configure no repositório
 registre um runner Linux com os labels `self-hosted`, `linux` e
 `myprod-deploy`. O usuário remoto precisa acessar Docker, o checkout e o estado
 `.myprod-deploy`; o token temporário do GHCR é enviado pelo stdin e removido ao
-fim. Se `fantunesdev/produtividade` for privado, crie `MYPROD_APP_TOKEN` com
+fim. Se `fantunesdev/myprod` for privado, crie `MYPROD_APP_TOKEN` com
 acesso somente de leitura a esse repositório.
 
 O workflow está neste repositório de infraestrutura. Para acionar o pipeline a
-cada push em `main` de `fantunesdev/produtividade`, copie
+cada push em `main` de `fantunesdev/myprod`, copie
 `deploy/productividade-dispatch.yml` para
 `produtividade/.github/workflows/myprod-dispatch.yml`. No repositório
 `docker_myprod`, crie um fine-grained personal access token limitado a esse
