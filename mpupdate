@@ -67,7 +67,9 @@ if [ "$MODE" = boot ]; then
             export MYPROD_IMAGE
             ;;
     esac
-    if [ "$active" = legacy ]; then target=app-myprod; else target="app-myprod-$active"; fi
+    # The legacy app and Nginx temporarily share the app-myprod DNS alias.
+    # Use its fixed address to avoid Docker DNS returning the proxy itself.
+    if [ "$active" = legacy ]; then target=172.20.0.3; else target="app-myprod-$active"; fi
     if [ ! -f "$STATE/nginx/default.conf" ]; then
         if [ "$active" = legacy ]; then static_path=/legacy-static/; else static_path="/deploy-assets/$active/static/"; fi
         sed -e "s/@UPSTREAM@/$target/g" -e "s|@STATIC_PATH@|$static_path|g" "$TEMPLATE" > "$STATE/nginx/default.conf"
@@ -95,7 +97,7 @@ if [ "$MODE" = rollback ]; then
             ;;
         *) echo "Slot anterior inválido: $previous" >&2; exit 1 ;;
     esac
-    if [ "$previous" = legacy ]; then target=app-myprod; else target="app-myprod-$previous"; fi
+    if [ "$previous" = legacy ]; then target=172.20.0.3; else target="app-myprod-$previous"; fi
     if [ "$previous" = legacy ] && docker container inspect app-myprod >/dev/null 2>&1; then
         docker start app-myprod >/dev/null
         compose up -d mysql-myprod nginx-myprod
@@ -158,7 +160,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 done
 [ "$ready" = true ] || { echo "O slot $next não ficou pronto; o slot $active continua atendendo." >&2; exit 1; }
 
-if [ "$active" = legacy ]; then target=app-myprod; else target="app-myprod-$active"; fi
+if [ "$active" = legacy ]; then target=172.20.0.3; else target="app-myprod-$active"; fi
 write_proxy "$service" "$next"
 printf '%s\n' "$active" > "$STATE/previous"
 printf '%s\n' "$next" > "$STATE/active"

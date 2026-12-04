@@ -89,7 +89,9 @@ services:
       - ./myprod/atividades/static:/legacy-static:ro
       - ./myprod/media:/media:ro
       - ./.myprod-deploy/assets:/deploy-assets:ro
-      - ./.myprod-deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # Mount the directory, not one file path; Compose must not auto-create a
+      # missing default.conf as a directory on first boot.
+      - ./.myprod-deploy/nginx:/etc/nginx/conf.d:ro
     ports:
       - "82:80"
     depends_on:
