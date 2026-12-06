@@ -89,10 +89,11 @@ jobs:
           mysql --host=127.0.0.1 --user=root --password=ci-tests-only \
             -e "GRANT ALL PRIVILEGES ON *.* TO 'myprod'@'%' WITH GRANT OPTION"
           python manage.py check
-          # The checkout root has __init__.py and an inner `myprod/` settings
-          # package. Unlabelled discovery prefixes app tests with myprod.* and
-          # collides with that settings package, so name the test roots.
-          python manage.py test api atividades boards login timetrack tests --noinput
+          # Import each test module directly. Directory discovery sees the
+          # checkout root as package `myprod` and collides with inner settings.
+          python manage.py test \
+            api.tests atividades.tests boards.tests login.tests timetrack.tests \
+            tests.test_settings_environment --noinput
       - name: Validar scripts de deploy
         working-directory: infra
         run: |
