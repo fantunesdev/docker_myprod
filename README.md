@@ -122,12 +122,11 @@ fim. Se `fantunesdev/myprod` for privado, crie `MYPROD_APP_TOKEN` com
 acesso somente de leitura a esse repositório.
 
 O workflow está neste repositório de infraestrutura. Para acionar o pipeline a
-cada push em `main` de `fantunesdev/myprod`, copie
-`deploy/productividade-dispatch.yml` para
-`produtividade/.github/workflows/myprod-dispatch.yml`. No repositório
+cada push em `main` de `fantunesdev/myprod`, o workflow emissor deve estar em
+`myprod/.github/workflows/myprod-dispatch.yml`. No repositório
 `docker_myprod`, crie um fine-grained personal access token limitado a esse
 repositório, com permissão **Contents: read and write**, e salve-o como secret
-`MYPROD_DISPATCH_TOKEN` em `produtividade`. O workflow envia apenas o SHA do
+`MYPROD_DISPATCH_TOKEN` em `myprod`. O workflow envia apenas o SHA do
 commit para o evento `repository_dispatch` `produtividade-release`, que o
 workflow de infraestrutura já recebe. Para um acionamento pontual, use
 `workflow_dispatch` em `docker_myprod` e preencha `app_ref`.

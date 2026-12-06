@@ -1,4 +1,5 @@
 .env
 /myprod
 .env.dev
+.myprod-deploy/
 __pycache__/
