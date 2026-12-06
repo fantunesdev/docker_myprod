@@ -150,7 +150,7 @@ compose --profile "$profile" exec -T "$service" python manage.py collectstatic -
 deadline=$(($(date +%s) + TEST_TIMEOUT))
 ready=false
 while [ "$(date +%s)" -lt "$deadline" ]; do
-    if docker exec "$service" python -c 'from django.db import connection; connection.ensure_connection()' >/dev/null 2>&1 \
+    if docker exec "$service" python manage.py shell -c 'from django.db import connection; connection.ensure_connection()' >/dev/null 2>&1 \
         && docker exec "$service" python -c 'import http.client, os; h=os.getenv("ALLOWED_HOSTS", "localhost").split(",")[0].strip(); c=http.client.HTTPConnection("127.0.0.1", 8000, timeout=3); c.request("GET", "/", headers={"Host": h}); r=c.getresponse(); raise SystemExit(0 if r.status < 500 else 1)' >/dev/null 2>&1 \
         && docker exec nginx-myprod nginx -t >/dev/null 2>&1; then
         ready=true
