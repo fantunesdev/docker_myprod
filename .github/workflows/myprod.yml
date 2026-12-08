@@ -64,6 +64,16 @@ jobs:
         id: app
         working-directory: infra/myprod
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: infra/myprod/package-lock.json
+      - name: Build do frontend React
+        working-directory: infra/myprod
+        run: |
+          npm ci
+          npm run build
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

@@ -10,6 +10,7 @@ x-app-runtime: &app-runtime
     - ./.env
   environment: &myprod-environment
     DEBUG: "${MYPROD_DEBUG}"
+    VITE_DEV_SERVER: "${VITE_DEV_SERVER:-false}"
     DJANGO: "${MYPROD_DEBUG}"
     SECRET_KEY: "${MYPROD_SECRET_KEY}"
     ALLOWED_HOSTS: "${MYPROD_DJANGO_HOSTS}"
